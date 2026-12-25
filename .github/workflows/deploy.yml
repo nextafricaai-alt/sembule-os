@@ -51,6 +51,26 @@ jobs:
           if grep -rqE 'sb_secret_|service_role' app; then echo "A private Supabase key may be in app/"; ok=0; fi
           [ "$ok" = 1 ]
 
+      # The FTP account opens in the main website's folder; the app is in app/.
+      # Stop unless the live Sembule app is really there, so a changed FTP
+      # account can never make this overwrite the website.
+      - name: Check the server's app folder (read only)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          umask 077
+          esc() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+          printf 'user = "%s:%s"\n' "$(esc "$FTP_USERNAME")" "$(esc "$FTP_PASSWORD")" > "$RUNNER_TEMP/ftp.conf"
+          # -k: the host's certificate does not carry this server name.
+          code=0; curl -sS -k --ssl-reqd --connect-timeout 20 --max-time 60 -K "$RUNNER_TEMP/ftp.conf" -o "$RUNNER_TEMP/live-config.js" "ftp://$FTP_SERVER/app/config.js" || code=$?
+          rm -f "$RUNNER_TEMP/ftp.conf"
+          if [ $code != 0 ] || ! grep -q 'stpawtberphnvhcxjmkj' "$RUNNER_TEMP/live-config.js"; then
+            echo "::error::The live app was not found in app/ on the server (curl $code). Nothing was changed."; exit 1
+          fi
+          echo "::notice::Found the live app in app/"
+
       - name: Sync app/ to Hostinger
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
@@ -60,7 +80,6 @@ jobs:
           protocol: ftps
           port: 21
           local-dir: ./app/
-          # The FTP account opens directly in the app's folder and can reach nothing else.
-          server-dir: ./
+          server-dir: ./app/
           dangerous-clean-slate: false
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}

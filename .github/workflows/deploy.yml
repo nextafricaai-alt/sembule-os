@@ -46,14 +46,14 @@ jobs:
           esc() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
           printf 'user = "%s:%s"\n' "$(esc "$FTP_USERNAME")" "$(esc "$FTP_PASSWORD")" > ../ftp.conf
           get() { curl -sS --ssl-reqd $loose --connect-timeout 20 --max-time 60 -K ../ftp.conf -o "$1" "ftp://$FTP_SERVER/$1" 2>err.txt; }
-          loose=''; get config.js; code=$?
-          if [ $code = 60 ] || [ $code = 51 ]; then echo "::notice::The FTP certificate does not match the server name"; loose='-k'; get config.js; code=$?; fi
+          loose=''; code=0; get config.js || code=$?
+          if [ $code = 60 ] || [ $code = 51 ]; then echo "::notice::The FTP certificate does not match the server name"; loose='-k'; code=0; get config.js || code=$?; fi
           if [ $code = 67 ]; then echo "::error::FTP login refused: check the username and password"; exit 1; fi
           if [ $code = 6 ] || [ $code = 7 ] || [ $code = 28 ]; then echo "::error::Could not reach the FTP server (curl $code): check FTP_SERVER"; exit 1; fi
           if [ $code != 0 ]; then echo "::error::Login worked or partly worked, but config.js is not in this folder (curl $code)"; exit 1; fi
-          for f in app.js sw.js index.html; do get "$f"; done
+          for f in app.js sw.js index.html; do get "$f" || true; done
           rm -f ../ftp.conf
-          same=0; for f in config.js app.js sw.js index.html; do cmp -s "$f" "$GITHUB_WORKSPACE/app/$f" && same=$((same+1)); done
+          same=0; for f in config.js app.js sw.js index.html; do cmp -s "$f" "$GITHUB_WORKSPACE/app/$f" && same=$((same+1)) || true; done
           if [ $same = 4 ]; then echo "::notice::Right folder: 4 of 4 checked files match the app"; else echo "::error::Only $same of 4 checked files match the app"; exit 1; fi
 
       - name: Preview the sync

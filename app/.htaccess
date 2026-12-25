@@ -1,0 +1,20 @@
+# Subdomain copy: keep the main website's redirect and caching rules (parent folder) out of this app.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+</IfModule>
+<IfModule mod_expires.c>
+  ExpiresActive Off
+</IfModule>
+
+# Revalidate application assets after deployments; the service worker manages offline caching.
+<IfModule mod_headers.c>
+  <Files "website-bridge.js">
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Cross-Origin-Resource-Policy "cross-origin"
+    Header always set Cache-Control "no-cache, must-revalidate"
+  </Files>
+  <FilesMatch "\.(html|js|mjs|css|json)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
+Options -Indexes

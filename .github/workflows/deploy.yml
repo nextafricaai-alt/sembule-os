@@ -1,0 +1,66 @@
+name: Deploy Sembule app (FTPS)
+
+# Publishes app/ to https://app.sembulemedia.com only.
+# Manual runs are previews unless "dry_run" is unticked. Pushes to main publish
+# only after the repository variable APP_DEPLOY_ENABLED is set to true.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview only, change nothing on the server
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sembule-app-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || vars.APP_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check settings and app files
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          ok=1
+          for name in FTP_SERVER FTP_USERNAME FTP_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "Missing GitHub secret: $name"; ok=0; fi
+          done
+          for file in index.html app.js config.js sw.js .htaccess; do
+            if [ ! -s "app/$file" ]; then echo "Missing app file: $file"; ok=0; fi
+          done
+          if ! grep -q 'stpawtberphnvhcxjmkj' app/config.js; then echo "config.js is not using the Sembule database"; ok=0; fi
+          if grep -rqE 'sb_secret_|service_role' app; then echo "A private Supabase key may be in app/"; ok=0; fi
+          [ "$ok" = 1 ]
+
+      - name: Sync app/ to Hostinger
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./app/
+          # The FTP account opens directly in the app's folder and can reach nothing else.
+          server-dir: ./
+          dangerous-clean-slate: false
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}

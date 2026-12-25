@@ -1,20 +1,9 @@
-name: Deploy Sembule app (FTPS)
+name: Preview Sembule app (no upload)
 
-# Publishes app/ to https://app.sembulemedia.com only.
-# Manual runs are previews unless "dry_run" is unticked. Pushes to main publish
-# only after the repository variable APP_DEPLOY_ENABLED is set to true.
+# This branch only ever previews. It never uploads or deletes anything.
 on:
   push:
-    branches: [main]
-    paths:
-      - 'app/**'
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Preview only, change nothing on the server
-        type: boolean
-        required: true
-        default: true
+    branches: [preview]
 
 permissions:
   contents: read
@@ -25,7 +14,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || vars.APP_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -82,4 +70,4 @@ jobs:
           local-dir: ./app/
           server-dir: ./app/
           dangerous-clean-slate: false
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          dry-run: true

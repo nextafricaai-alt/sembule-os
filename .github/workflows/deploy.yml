@@ -1,20 +1,9 @@
-name: Deploy Sembule app (FTPS)
+name: Preview Sembule app (no upload)
 
-# Publishes app/ to https://app.sembulemedia.com only.
-# Manual runs are previews unless "dry_run" is unticked. Pushes to main publish
-# only after the repository variable APP_DEPLOY_ENABLED is set to true.
+# This branch only ever previews. It never uploads or deletes anything.
 on:
   push:
-    branches: [main]
-    paths:
-      - 'app/**'
-  workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Preview only, change nothing on the server
-        type: boolean
-        required: true
-        default: true
+    branches: [preview]
 
 permissions:
   contents: read
@@ -24,17 +13,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    if: github.event_name == 'workflow_dispatch' || vars.APP_DEPLOY_ENABLED == 'true'
+  preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Check out the app
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Check settings and app files
+      - name: Check the three secrets
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -42,16 +29,34 @@ jobs:
         run: |
           ok=1
           for name in FTP_SERVER FTP_USERNAME FTP_PASSWORD; do
-            if [ -z "${!name}" ]; then echo "Missing GitHub secret: $name"; ok=0; fi
+            v="${!name}"
+            if [ -z "$v" ]; then echo "::error::Missing GitHub secret: $name"; ok=0
+            elif [ "$v" != "$(printf '%s' "$v" | tr -d '[:space:]')" ] && [ "$name" != FTP_PASSWORD ]; then echo "::error::$name contains a space or line break"; ok=0; fi
           done
-          for file in index.html app.js config.js sw.js .htaccess; do
-            if [ ! -s "app/$file" ]; then echo "Missing app file: $file"; ok=0; fi
-          done
-          if ! grep -q 'stpawtberphnvhcxjmkj' app/config.js; then echo "config.js is not using the Sembule database"; ok=0; fi
-          if grep -rqE 'sb_secret_|service_role' app; then echo "A private Supabase key may be in app/"; ok=0; fi
+          case "$FTP_SERVER" in *://*|*/*) echo "::error::FTP_SERVER must be only the hostname, without ftp:// or a slash"; ok=0;; esac
           [ "$ok" = 1 ]
 
-      - name: Sync app/ to Hostinger
+      - name: Check the FTP account opens in the app folder (read only)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          umask 077; mkdir "$RUNNER_TEMP/live"; cd "$RUNNER_TEMP/live"
+          esc() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+          printf 'user = "%s:%s"\n' "$(esc "$FTP_USERNAME")" "$(esc "$FTP_PASSWORD")" > ../ftp.conf
+          get() { curl -sS --ssl-reqd $loose --connect-timeout 20 --max-time 60 -K ../ftp.conf -o "$1" "ftp://$FTP_SERVER/$1" 2>err.txt; }
+          loose=''; get config.js; code=$?
+          if [ $code = 60 ] || [ $code = 51 ]; then echo "::notice::The FTP certificate does not match the server name"; loose='-k'; get config.js; code=$?; fi
+          if [ $code = 67 ]; then echo "::error::FTP login refused: check the username and password"; exit 1; fi
+          if [ $code = 6 ] || [ $code = 7 ] || [ $code = 28 ]; then echo "::error::Could not reach the FTP server (curl $code): check FTP_SERVER"; exit 1; fi
+          if [ $code != 0 ]; then echo "::error::Login worked or partly worked, but config.js is not in this folder (curl $code)"; exit 1; fi
+          for f in app.js sw.js index.html; do get "$f"; done
+          rm -f ../ftp.conf
+          same=0; for f in config.js app.js sw.js index.html; do cmp -s "$f" "$GITHUB_WORKSPACE/app/$f" && same=$((same+1)); done
+          if [ $same = 4 ]; then echo "::notice::Right folder: 4 of 4 checked files match the app"; else echo "::error::Only $same of 4 checked files match the app"; exit 1; fi
+
+      - name: Preview the sync
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -60,7 +65,6 @@ jobs:
           protocol: ftps
           port: 21
           local-dir: ./app/
-          # The FTP account opens directly in the app's folder and can reach nothing else.
           server-dir: ./
           dangerous-clean-slate: false
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          dry-run: true

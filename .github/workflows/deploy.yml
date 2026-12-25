@@ -50,6 +50,15 @@ jobs:
           if [ $code = 60 ] || [ $code = 51 ]; then echo "::notice::The FTP certificate does not match the server name"; loose='-k'; code=0; get config.js || code=$?; fi
           if [ $code = 67 ]; then echo "::error::FTP login refused: check the username and password"; exit 1; fi
           if [ $code = 6 ] || [ $code = 7 ] || [ $code = 28 ]; then echo "::error::Could not reach the FTP server (curl $code): check FTP_SERVER"; exit 1; fi
+          if [ $code != 0 ]; then
+            for d in app public_html public_html/app app.sembulemedia.com public_html/app.sembulemedia.com domains/app.sembulemedia.com/public_html domains/sembulemedia.com/public_html/app domains/sembulemedia.com/public_html/app.sembulemedia.com sembulemedia.com/public_html/app; do
+              curl -sS --ssl-reqd $loose --max-time 20 -K ../ftp.conf -o probe "ftp://$FTP_SERVER/$d/config.js" 2>/dev/null && cmp -s probe "$GITHUB_WORKSPACE/app/config.js" && echo "::notice::The app is at: $d/"
+              rm -f probe
+            done
+            curl -sS --ssl-reqd $loose --max-time 20 -K ../ftp.conf -l "ftp://$FTP_SERVER/" 2>/dev/null | grep -vxE '\.|\.\.' > names || true
+            echo "::notice::Items in the opening folder: $(wc -l < names)"
+            for n in domains public_html app index.html index.php wp-config.php services.html .htaccess default.php; do grep -qx -- "$n" names && echo "::notice::Opening folder contains: $n"; done
+          fi
           if [ $code != 0 ]; then echo "::error::Login worked or partly worked, but config.js is not in this folder (curl $code)"; exit 1; fi
           for f in app.js sw.js index.html; do get "$f" || true; done
           rm -f ../ftp.conf
